@@ -31,8 +31,27 @@ cd noettic-labs
 noettic-labs/
 ├── README.md          # This file
 ├── LICENSE            # MIT License
-└── .gitignore         # Git ignore rules
+├── .gitignore         # Git ignore rules
+├── .mcp.json          # Project-level MCP servers for Claude Code (REA)
+└── .claude/skills/    # Claude Code skills (impeccable, reverse-engineer-anything)
 ```
+
+## Claude Code: Reverse Engineer Anything (REA)
+
+This repo registers [REA](https://github.com/morluto/rea) for Claude Code so
+sessions opened here can inspect shipped apps, Electron/JavaScript bundles,
+packages, and native binaries without source.
+
+- **`.mcp.json`** launches the REA MCP server via `npx rea-agents@6.8.0 mcp`.
+  Node.js 20+ and npm are the only hard requirements.
+- **`.claude/skills/reverse-engineer-anything/`** is the matching workflow
+  skill, vendored from the REA repo (MIT). See `VENDORED.md` there for the
+  pinned version and how to update it.
+
+Static JavaScript and Electron analysis works out of the box. Native binary
+analysis needs an existing Ghidra, Hopper, IDA, or Kuna install on the machine
+running the session; REA will tell you when one is missing. Approve the `rea`
+server when Claude Code prompts for project MCP servers on first use.
 
 ## Contributing
 
