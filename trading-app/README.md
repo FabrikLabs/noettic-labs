@@ -51,11 +51,11 @@ Real-money trading is not possible with this code.
 weekdays, shortly after the US market opens. It does nothing if the market is
 closed, the bot is paused, or it already ran that day.
 
-## Hosting note
+## Where the pot is saved
 
-The pot is saved to a file (`.data/state.json`). That works on your own
-computer or any server with a disk. Hosts without a permanent disk, such as
-Vercel, need `src/lib/store.ts` pointed at a hosted database first.
+On your own computer it is a file (`.data/state.json`). On Vercel it is a
+private Vercel Blob store, used automatically when `BLOB_READ_WRITE_TOKEN` is
+set (Vercel adds this when a Blob store is connected to the project).
 
 ## Testing
 

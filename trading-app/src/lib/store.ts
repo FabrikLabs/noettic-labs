@@ -1,6 +1,7 @@
 // Where the app remembers the practice pot: how much was added, what the bot
 // holds, and what it has done. Everything lives in one small JSON document.
 
+import { get, put } from "@vercel/blob";
 import { promises as fs } from "fs";
 import path from "path";
 import type { Position } from "./strategy";
@@ -49,7 +50,20 @@ function file(): string {
   return path.join(dir, "state.json");
 }
 
+// When hosted on Vercel there is no permanent disk, so the document is kept
+// in a private Vercel Blob store instead. Vercel sets this token automatically.
+const BLOB_PATH = "sprout/state.json";
+
+function useBlob(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+}
+
 export async function loadState(): Promise<State> {
+  if (useBlob()) {
+    const result = await get(BLOB_PATH, { access: "private", useCache: false });
+    if (!result || result.statusCode !== 200) return emptyState();
+    return { ...emptyState(), ...JSON.parse(await new Response(result.stream).text()) };
+  }
   try {
     return { ...emptyState(), ...JSON.parse(await fs.readFile(file(), "utf8")) };
   } catch (err) {
@@ -59,6 +73,15 @@ export async function loadState(): Promise<State> {
 }
 
 export async function saveState(state: State): Promise<void> {
+  if (useBlob()) {
+    await put(BLOB_PATH, JSON.stringify(state), {
+      access: "private",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: "application/json",
+    });
+    return;
+  }
   const target = file();
   await fs.mkdir(path.dirname(target), { recursive: true });
   const tmp = `${target}.${process.pid}.tmp`;
