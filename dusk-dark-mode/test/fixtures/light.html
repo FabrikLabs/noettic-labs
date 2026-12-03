@@ -1,0 +1,42 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Light fixture</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="http://127.0.0.1:8792/cross.css">
+<style>.inline-sheet { background: white; color: black; padding: 10px; border: 1px solid #ccc; }</style>
+</head><body>
+<header class="nav"><span class="logo">Acme</span><a href="#">Work</a><a href="#">About</a>
+  <button class="btn btn-black" id="cta">Get started</button></header>
+<section class="hero"><h1>Design that survives the dark</h1><a class="btn btn-white" id="herobtn" href="#">Learn more</a></section>
+<main>
+  <div class="card"><h3>Buttons</h3><p>Every button keeps its role.</p>
+    <button class="btn btn-black" id="black">Black</button>
+    <button class="btn btn-brand" id="brand">Brand</button>
+    <button class="btn btn-yellow" id="yellow">Yellow</button>
+    <button class="btn btn-outline" id="outline">Outline</button>
+    <button class="btn btn-ghost" id="ghost">Ghost</button>
+    <button id="native">Native</button>
+  </div>
+  <div class="card"><h3>Tints</h3><p>Pastels become deep tints.</p>
+    <div class="alert" id="alert">Heads up: this is an info alert.</div><br>
+    <div class="cream" id="cream">Warm cream panel</div><br>
+    <div class="tw" id="tw">Tailwind-style rgb triple</div><br>
+    <span class="chip" id="chip">chip</span> <a class="link" href="#" id="link">A link</a> <span class="danger" id="danger">Error text</span>
+  </div>
+  <div class="card"><h3>Inline &amp; legacy</h3><p>Inline styles and attributes.</p>
+    <div id="inline" style="background:#ffffff;color:#222;border:1px solid #dddddd;padding:8px">Inline styled</div><br>
+    <table><tr><td bgcolor="#f6f6ef" id="td">bgcolor cell</td><td bgcolor="#ff6600" id="td2"><font color="#000000">orange</font></td></tr></table><br>
+    <input class="field" id="field" value="Text field"> <input id="nativefield" value="Native field">
+    <div class="icons"><svg viewBox="0 0 24 24" id="svgdefault"><circle cx="12" cy="12" r="10"/></svg><svg viewBox="0 0 24 24"><rect width="20" height="20" x="2" y="2" fill="#111111" id="svgfill"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16"/></svg></div>
+    <div class="inline-sheet" id="inlinesheet">From an inline &lt;style&gt;</div>
+    <div class="cross" id="cross">From a cross-origin stylesheet</div>
+    <div class="mq" id="mq">Inside a media query</div>
+    <shadow-card id="shadowhost"></shadow-card>
+  </div>
+</main>
+<footer>Dark footer stays dark. <a href="#" style="color:#93c5fd">Link</a></footer>
+<script>
+class ShadowCard extends HTMLElement { connectedCallback() { const r = this.attachShadow({mode:'open'});
+  const sheet = new CSSStyleSheet(); sheet.replaceSync('.box{background:#fff;color:#111;border:1px solid #ddd;padding:8px;margin-top:8px}');
+  r.adoptedStyleSheets = [sheet]; r.innerHTML = '<style>.note{color:#333;background:#f0f0f0;padding:4px}</style><div class="box">Shadow DOM box <span class="note">note</span></div>'; } }
+customElements.define('shadow-card', ShadowCard);
+</script>
+</body></html>

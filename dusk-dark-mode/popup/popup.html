@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dusk</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20.4 14.6A8.6 8.6 0 0 1 9.4 3.6a8.6 8.6 0 1 0 11 11Z" fill="currentColor"/></svg>
+      <h1>Dusk</h1>
+    </div>
+    <label class="switch" title="Turn Dusk on or off everywhere">
+      <input type="checkbox" id="enabled">
+      <span></span>
+    </label>
+  </header>
+
+  <section id="site">
+    <p class="label">This site</p>
+    <p class="host" id="host">&nbsp;</p>
+    <div class="segmented" id="mode" role="radiogroup" aria-label="Dark mode on this site">
+      <button type="button" data-value="auto" role="radio">Auto</button>
+      <button type="button" data-value="on" role="radio">Always</button>
+      <button type="button" data-value="off" role="radio">Never</button>
+    </div>
+    <p class="status" id="status" aria-live="polite">&nbsp;</p>
+  </section>
+
+  <section>
+    <p class="label">Darkness</p>
+    <div class="segmented" id="theme" role="radiogroup" aria-label="How dark">
+      <button type="button" data-value="soft" role="radio">Soft</button>
+      <button type="button" data-value="dark" role="radio">Dark</button>
+      <button type="button" data-value="black" role="radio">Black</button>
+    </div>
+  </section>
+
+  <footer>Alt+Shift+D toggles this site</footer>
+  <script src="popup.js"></script>
+</body>
+</html>
