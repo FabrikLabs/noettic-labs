@@ -67,6 +67,7 @@
     el.remove();
   }
 
+  const SIDES = [['bt', 'top'], ['br', 'right'], ['bb', 'bottom'], ['bl', 'left']];
   const INLINE_PROPS = [...Object.keys(X.PROP_ROLE), ...Object.keys(X.SHORTHANDS)];
   const ATTR_PROPS = ['background-color', 'color', 'fill', 'stroke'];
 
@@ -85,6 +86,7 @@
     css +=
       `[data-dmf~="bg"]{background-color:var(--dmf-bg) !important}` +
       `[data-dmf~="color"]{color:var(--dmf-color) !important}` +
+      SIDES.map(([t, name]) => `[data-dmf~="${t}"]{border-${name}-color:var(--dmf-${t}) !important}`).join('') +
       `[data-dmf~="btn"]:hover{filter:brightness(.92)}`;
     return css;
   }
@@ -139,41 +141,74 @@
     return C.parse(cs.backgroundColor) || [0, 0, 0, 0];
   }
 
-  function pageBackground() {
+  const lumOf = (c) => C.luminance(c[0], c[1], c[2]);
+  let themeWrappers = []; // large containers that carry the page's theme
+
+  // The colour under everything: <body>, <html>, or the browser canvas.
+  function canvasColor() {
     const html = document.documentElement;
-    const body = document.body;
-    for (const el of [body, html]) {
+    for (const el of [document.body, html]) {
       if (!el) continue;
-      const cs = getComputedStyle(el);
-      const c = parseBg(cs);
-      if (c[3] > 0.5) return { color: c, explicit: true };
+      const c = parseBg(getComputedStyle(el));
+      if (c[3] > 0.5) return c;
     }
-    // No page-level background: follow the largest wrapper a few levels down.
-    let el = body;
-    const vw = innerWidth, vh = innerHeight;
-    for (let depth = 0; el && depth < 5; depth++) {
-      let best = null, bestArea = 0;
-      for (const child of el.children) {
-        const r = child.getBoundingClientRect();
-        const area = r.width * r.height;
-        if (r.width >= vw * 0.6 && r.height >= vh * 0.5 && area > bestArea) { best = child; bestArea = area; }
-      }
-      if (!best) break;
-      const c = parseBg(getComputedStyle(best));
-      if (c[3] > 0.5) return { color: c, explicit: true };
-      el = best;
-    }
-    // Nothing paints a background: the browser canvas shows through. Light
-    // default text means the page opted into a dark colour scheme.
+    // Nothing paints a background. Light default text means the page opted
+    // into a dark colour scheme.
     const text = C.parse(getComputedStyle(html).color);
-    const darkCanvas = !!text && C.luminance(text[0], text[1], text[2]) > 0.6;
-    return { color: darkCanvas ? [18, 18, 18, 1] : [255, 255, 255, 1], explicit: false };
+    return text && lumOf(text) > 0.6 ? [18, 18, 18, 1] : [255, 255, 255, 1];
   }
 
+  // Is the page dark as designed? Many sites leave <body> white and paint
+  // the real design on a full-page wrapper or on stacked sections, so this
+  // builds a top-to-bottom profile of what is actually painted across the
+  // page width and measures how much of the page's length is dark.
   function isPageDark() {
-    if (!document.body) return false;
-    const bg = pageBackground();
-    return C.luminance(bg.color[0], bg.color[1], bg.color[2]) < 0.2;
+    const body = document.body;
+    if (!body) return false;
+    const vw = innerWidth || 1;
+    const docH = Math.max(document.documentElement.scrollHeight, innerHeight, 1);
+    const n = Math.max(1, Math.min(400, Math.ceil(docH / 40)));
+    const step = docH / n;
+    const strip = new Array(n).fill(lumOf(canvasColor())); // -1 = unknown (photo)
+    const wrappers = [];
+    let budget = 800;
+
+    const visit = (el, depth) => {
+      for (const child of el.children) {
+        if (--budget < 0) return;
+        if (SKIP_TAGS.has(child.tagName.toUpperCase()) || isOwn(child)) continue;
+        const r = child.getBoundingClientRect();
+        if (r.width < vw * 0.6 || r.height < 40) continue;
+        const cs = getComputedStyle(child);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed' || +cs.opacity < 0.5) continue;
+        let paint;
+        if (cs.backgroundImage !== 'none') {
+          const g = gradientAverage(cs.backgroundImage);
+          paint = g ? lumOf(g) : -1;
+        } else {
+          const bg = parseBg(cs);
+          if (bg[3] >= 0.6) paint = lumOf(bg);
+        }
+        if (paint !== undefined) {
+          const top = r.top + scrollY;
+          const from = Math.max(0, Math.floor(top / step));
+          const to = Math.min(n, Math.ceil((top + r.height) / step));
+          for (let i = from; i < to; i++) strip[i] = paint;
+        }
+        if (r.height >= docH * 0.5 && wrappers.length < 8) wrappers.push(child);
+        if (depth < 6) visit(child, depth + 1);
+      }
+    };
+    visit(body, 0);
+    themeWrappers = wrappers;
+
+    let known = 0, dark = 0;
+    for (const v of strip) {
+      if (v < 0) continue;
+      known++;
+      if (v < 0.2) dark++;
+    }
+    return known > 0 && dark / known >= 0.65;
   }
 
   // ---------- stylesheet overrides ----------
@@ -218,11 +253,13 @@
     const base = sheet.href || owner.baseURI || document.baseURI;
     const media = sheet.media.mediaText;
     let css = '';
+    const before = X.changeCount();
     try {
       css = X.rulesToCss(sheet.cssRules, base, jobs);
     } catch {
       if (sheet.href) jobs.push(X.fetchSheetCss(sheet.href));
     }
+    if (X.changeCount() === before) css = ''; // nothing to recolour: leave the sheet alone
     setOverride(rec, owner, css, media);
     const ver = ++rec.ver;
     trackJobs(jobs, (extra) => {
@@ -291,7 +328,9 @@
       if (sig !== st.adoptedSig) {
         const jobs = [];
         let css = '';
+        const before = X.changeCount();
         for (const s of sources) { try { css += X.rulesToCss(s.cssRules, document.baseURI, jobs); } catch { /* skip */ } }
+        if (X.changeCount() === before) css = '';
         if (!st.adoptedOverride) st.adoptedOverride = new CSSStyleSheet();
         st.adoptedOverride.replaceSync(css);
         st.adoptedSig = sig;
@@ -321,9 +360,9 @@
     if (had) stripOwnProps(style, ['--dmi-', '--dk-']);
     const tokens = [];
     if (attr && INLINE_HINT.test(attr)) {
-      for (const [prop, value] of X.transformStyle(style, document.baseURI)) {
+      for (const [prop, value, , changed] of X.transformStyle(style, document.baseURI)) {
         if (prop.startsWith('--')) style.setProperty(prop, value);
-        else { style.setProperty('--dmi-' + prop, value); tokens.push(prop); }
+        else if (changed) { style.setProperty('--dmi-' + prop, value); tokens.push(prop); }
       }
     }
     if (tokens.length) el.setAttribute('data-dmi', tokens.join(' '));
@@ -517,7 +556,17 @@
           color: C.parse(cs.color) || [0, 0, 0, 1],
           clip: cs.webkitBackgroundClip === 'text' || cs.backgroundClip === 'text',
           border: cs.borderTopStyle !== 'none' && parseFloat(cs.borderTopWidth) > 0 ? C.parse(cs.borderTopColor) : null,
+          sides: null,
         };
+        // Visible borders drawn in a dark neutral: candidates for the outline check.
+        if (cs.borderStyle !== 'none') {
+          for (const [token, name] of SIDES) {
+            if (cs.getPropertyValue(`border-${name}-style`) === 'none' || !(parseFloat(cs.getPropertyValue(`border-${name}-width`)) > 0)) continue;
+            const c = C.parse(cs.getPropertyValue(`border-${name}-color`));
+            if (!c || c[3] < 0.3 || C.vividness(c[0], c[1], c[2]) > 0.3 || C.rgbToHsl(c[0], c[1], c[2])[2] > 0.5) continue;
+            (s.sides || (s.sides = [])).push([token, c]);
+          }
+        }
         snaps.set(el, s);
       }
       return s;
@@ -573,8 +622,7 @@
   function clearFixes() {
     for (const el of document.querySelectorAll('[data-dmf]')) {
       el.removeAttribute('data-dmf');
-      el.style.removeProperty('--dmf-bg');
-      el.style.removeProperty('--dmf-color');
+      stripOwnProps(el.style, ['--dmf-']);
       inlineSeen.set(el, el.getAttribute('style'));
     }
   }
@@ -584,7 +632,9 @@
 
   function auditRound() {
     const dark = makeReader(C.baseColor());
-    const surfaces = [], blends = [], texts = [];
+    const surfaces = [], blends = [], texts = [], outlines = [];
+    // How well a border shows against what lies on either side of it.
+    const borderShows = (c, inside, outside) => Math.max(inside ? C.contrast(c, inside) : 0, outside ? C.contrast(c, outside) : 0);
 
     for (const el of collectElements()) {
       const s = dark.snap(el);
@@ -610,6 +660,14 @@
           }
         }
       }
+      if (s.sides && !fixed) {
+        const inside = dark.eff(el);
+        const outside = el.parentElement ? dark.eff(el.parentElement) : null;
+        if (inside || outside) {
+          const weak = s.sides.filter(([, c]) => borderShows(c, inside, outside) < 1.35);
+          if (weak.length) outlines.push({ el, weak });
+        }
+      }
       if (!s.clip && s.color[3] > 0.1 && hasOwnText(el)) {
         const bg = dark.eff(el);
         if (bg) {
@@ -618,13 +676,23 @@
         }
       }
     }
-    if (!surfaces.length && !blends.length && !texts.length) return 0;
+    if (!surfaces.length && !blends.length && !texts.length && !outlines.length) return 0;
 
     // What did the designer intend? Read the same elements with every Dusk
     // style switched off.
-    if (blends.length || texts.length) {
+    if (blends.length || texts.length || outlines.length) {
       setOwnDisabled(true);
       const orig = makeReader([255, 255, 255]);
+      for (const o of outlines) {
+        const os = orig.snap(o.el);
+        const inside = orig.eff(o.el);
+        const outside = o.el.parentElement ? orig.eff(o.el.parentElement) : null;
+        // Keep only the sides that were a clear line in the original design.
+        o.strong = o.weak.filter(([token]) => {
+          const was = os.sides && os.sides.find(([t]) => t === token);
+          return was && borderShows(was[1], inside, outside) >= 2.5;
+        });
+      }
       for (const b of blends) {
         const os = orig.snap(b.el);
         b.oBg = os.bg;
@@ -689,6 +757,15 @@
       }
       setFix(b.el, 'color', rgbCss(text));
       fixes++;
+    }
+    // Dark borders that were clear outlines on a light surface (an outline
+    // button, a ruled table). Dark hairlines on dark surfaces never get here.
+    for (const o of outlines) {
+      for (const [token, c] of o.strong) {
+        const n = C.outline(c[0], c[1], c[2]);
+        setFix(o.el, token, C.format(n[0], n[1], n[2], c[3]));
+        fixes++;
+      }
     }
     if (fixes) return fixes; // re-read text against the repaired surfaces
 
@@ -922,7 +999,7 @@
     recheckTimer = setTimeout(() => {
       recheckTimer = 0;
       lastRecheckAt = performance.now();
-      if (desiredMode() === 'auto' && status !== 'pending') decide();
+      if (desiredMode() === 'auto' && status !== 'pending') { decide(); watchTheme(true); }
     }, wait);
   }
 
@@ -938,6 +1015,7 @@
     // Theme switches live on <html> or <body>: a class, data-theme, a style.
     themeObserver.observe(document.documentElement, { attributes: true });
     if (document.body) themeObserver.observe(document.body, { attributes: true });
+    for (const el of themeWrappers) if (el.isConnected) themeObserver.observe(el, { attributes: true });
     schemeQuery.addEventListener('change', scheduleRecheck);
   }
 

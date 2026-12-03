@@ -27,3 +27,10 @@ input.field { border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; 
 footer { background: #111827; color: #d1d5db; padding: 24px 28px; margin-top: 20px; }
 .icons svg { width: 24px; height: 24px; margin-right: 8px; }
 @media (min-width: 600px) { .mq { background: #ffffff; border-top: 3px solid #000; padding: 10px; } }
+
+/* cascade order: equal specificity, the later rule must keep winning */
+.ord-a { background: #ffffff; color: #333333; padding: 8px; }
+.ord-b { background: #2563eb; color: #ffffff; }
+/* a section that redefines a variable must not inherit the converted root value */
+.themed { background: var(--surface); color: var(--ink); padding: 8px; margin-top: 8px; min-height: 240px; }
+.inverse { --surface: #000000; --ink: #ffffff; }

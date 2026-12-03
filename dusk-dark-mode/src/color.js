@@ -224,11 +224,21 @@
     return mix(neutral, vivid, t);
   }
 
-  // Borders and dividers: hairlines stay hairlines, strong outlines stay strong.
+  // Borders and dividers. Light hairlines become dark hairlines. A dark
+  // border is ambiguous without context: a strong outline on a light design,
+  // or a quiet hairline on a dark one. Only near-black is safe to lift here;
+  // the rest is left alone and judged in place by the audit (see outline()).
   function border(r, g, b) {
     const [h, s, l] = rgbToHsl(r, g, b);
+    if (l <= 0.5 && l >= 0.08) return [r, g, b];
     const nl = l > 0.5 ? theme.base + 0.1 + (1 - l) * 0.4 : 0.72 - l * 0.6;
     return mix(hslToRgb(h, Math.min(s, 0.35), nl), [r, g, b], vividness(r, g, b));
+  }
+
+  // A dark border that was a clear outline in the original design.
+  function outline(r, g, b) {
+    const [h, s, l] = rgbToHsl(r, g, b);
+    return hslToRgb(h, Math.min(s, 0.35), 0.72 - Math.min(l, 0.5) * 0.6);
   }
 
   const ROLES = { bg: surface, fg: text, icon: text, border };
@@ -240,6 +250,12 @@
 
   // rgba in, rgba out (alpha untouched).
   function apply(role, c) {
+    // A faint white wash (hairline borders, glass panels, inner highlights)
+    // is a lightening overlay: it only ever made sense over something dark,
+    // and it still does. Leave it exactly as designed.
+    if (c[3] <= 0.3 && role !== 'fg' && role !== 'icon' && vividness(c[0], c[1], c[2]) === 0 && rgbToHsl(c[0], c[1], c[2])[2] > 0.5) {
+      return [c[0], c[1], c[2], c[3]];
+    }
     const key = role + ':' + c[0] + ',' + c[1] + ',' + c[2];
     let out = cache.get(key);
     if (!out) {
@@ -279,6 +295,7 @@
     composite,
     vividness,
     ensureContrast,
+    outline,
     baseColor,
     baseCss: () => format(...baseColor()),
     textCss: () => 'rgb(226, 227, 229)',

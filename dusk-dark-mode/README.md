@@ -17,11 +17,11 @@ A Chrome extension that turns light pages dark by reading the page's design inst
 
 ## How it works
 
-1. **Reads the page.** Finds the real page background and decides whether the site is already dark.
+1. **Reads the page.** Profiles what is actually painted from top to bottom (not only `<body>`, which many dark sites leave white under a full-page wrapper) and decides whether the site is already dark.
 2. **Re-derives every colour by role.** Each stylesheet rule, inline style, CSS variable and legacy colour attribute is rewritten for what it does:
    - surfaces: light neutrals become dark, pastels become deep tints of the same hue, brand colours stay;
    - text and icons: dark neutrals become light, coloured text keeps its hue and is lifted only as far as legibility needs;
-   - borders: hairlines stay hairlines, strong outlines stay strong.
+   - borders: light hairlines become dark hairlines; dark borders are left alone unless the original shows they were a clear outline.
    Overrides sit directly after their source, so the site's own cascade, hover states and media queries keep working.
 3. **Audits the result against the original.** Every element is compared with how it looked before, and anything that lost its meaning is repaired:
    - a black button on a white page becomes a light button with dark text;

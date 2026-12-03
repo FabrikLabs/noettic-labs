@@ -119,6 +119,11 @@ const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lu
   const footer = await page.evaluate(() => getComputedStyle(document.querySelector('footer')).backgroundColor);
   check('dark footer is untouched', footer === 'rgb(17, 24, 39)', footer);
 
+  s = await styles(page, 'order');
+  check('equal-specificity rules keep their source order', s.bg === 'rgb(37, 99, 235)' && s.color === 'rgb(255, 255, 255)', `${s.bg} / ${s.color}`);
+  s = await styles(page, 'inverse');
+  check('a section that redefines a colour variable keeps its own value', s.bg === 'rgb(0, 0, 0)' && s.color === 'rgb(255, 255, 255)', `${s.bg} / ${s.color}`);
+
   // dynamic content
   await page.evaluate(() => {
     const d = document.createElement('div');
@@ -150,6 +155,27 @@ const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lu
     own: document.querySelectorAll('[data-dusk]').length,
   }));
   check('already-dark page is untouched', d.bg === 'rgb(13, 17, 23)' && d.btn === 'rgb(255, 255, 255)' && d.own === 0, JSON.stringify(d));
+
+  // dark design painted on a wrapper over a white <body>
+  const wd = await ctx.newPage();
+  await wd.goto('http://127.0.0.1:8791/wrapper-dark.html');
+  await wd.waitForTimeout(800);
+  const wprobe = () => wd.evaluate(() => {
+    const g = (id, p) => getComputedStyle(document.getElementById(id))[p];
+    return { site: g('site', 'backgroundColor'), panel: g('panel', 'backgroundColor'), line: g('nav', 'borderBottomColor'), hair: g('hair', 'borderTopColor'),
+      btn: g('btn', 'backgroundColor'), own: document.querySelectorAll('[data-dusk],[data-dmi],[data-dma],[data-dmf]').length };
+  });
+  let w = await wprobe();
+  const untouched = (v) => v.site === 'rgb(1, 1, 2)' && v.panel === 'rgb(11, 12, 16)' && v.line === 'rgba(255, 255, 255, 0.08)' && v.hair === 'rgb(35, 37, 42)' && v.btn === 'rgb(255, 255, 255)';
+  check('dark wrapper over a white body counts as already dark', untouched(w) && w.own === 0, JSON.stringify(w));
+  const sw0 = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker'));
+  await sw0.evaluate(() => chrome.storage.local.set({ sites: { '127.0.0.1': 'on' } }));
+  await wd.waitForTimeout(900);
+  w = await wprobe();
+  check('forcing Dusk on a dark design leaves its colours as designed', untouched(w) && w.own > 0, JSON.stringify(w));
+  await sw0.evaluate(() => chrome.storage.local.set({ sites: {} }));
+  await wd.waitForTimeout(600);
+  await wd.close();
 
   // a site that switches to its own dark theme after load: Dusk yields, then returns
   const tg = await ctx.newPage();

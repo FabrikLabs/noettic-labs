@@ -137,20 +137,36 @@
   // Rewrites every colour and var() reference in a CSS value for `role`.
   // Returns the new value, or null when nothing needed to change.
   function transformValue(value, role, base) {
+    const r = rewrite(value, role, base);
+    return r.changed ? r.out : null;
+  }
+
+  // Full result: `out` (urls made absolute, colours converted), `changed`
+  // (a colour or var() was rewritten) and `saw` (the value holds a colour,
+  // even one that needed no change).
+  function rewrite(value, role, base) {
     const key = role + '\n' + (value.includes('url(') ? base : '') + '\n' + value;
-    const hit = valueCache.get(key);
+    let hit = valueCache.get(key);
     if (hit !== undefined) return hit;
-    const res = scan(value, role, base);
+    hit = scan(value, role, base);
     if (valueCache.size > 50000) valueCache.clear();
-    valueCache.set(key, res);
-    return res;
+    valueCache.set(key, hit);
+    return hit;
   }
 
   function scan(value, role, base) {
     const n = value.length;
     let out = '';
     let changed = false;
+    let saw = false;
     let i = 0;
+    const colour = (tok) => {
+      if (!C.parse(tok)) return tok;
+      saw = true;
+      const conv = C.convert(tok, role);
+      if (conv) { changed = true; return conv; }
+      return tok;
+    };
     while (i < n) {
       const ch = value[i];
       if (ch === '"' || ch === "'") {
@@ -163,8 +179,7 @@
         let j = i + 1;
         while (j < n && isIdentChar(value[j])) j++;
         const tok = value.slice(i, j);
-        const conv = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(tok) ? C.convert(tok, role) : null;
-        if (conv) { out += conv; changed = true; } else out += tok;
+        out += /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(tok) ? colour(tok) : tok;
         i = j;
         continue;
       }
@@ -192,32 +207,30 @@
             const name = rawName.trim();
             if (name.startsWith('--') && !isOwnProp(name)) {
               let fb = '';
-              if (fallback != null) fb = ',' + (transformValue(fallback, role, base) ?? fallback);
+              if (fallback != null) fb = ',' + rewrite(fallback, role, base).out;
               out += `var(${VAR_PREFIX[role]}${name.slice(2)},var(${name}${fb}))`;
               changed = true;
+              saw = true;
             } else out += value.slice(i, end);
           } else if (COLOR_FNS.has(lower) && !inner.includes('var(')) {
-            const raw = value.slice(i, end);
-            const conv = C.convert(raw, role);
-            if (conv) { out += conv; changed = true; } else out += raw;
+            out += colour(value.slice(i, end));
           } else {
-            const r = transformValue(inner, role, base);
-            if (r != null) { out += word + '(' + r + ')'; changed = true; } else out += value.slice(i, end);
+            const r = rewrite(inner, role, base);
+            out += word + '(' + r.out + ')';
+            if (r.changed) changed = true;
+            if (r.saw) saw = true;
           }
           i = end;
           continue;
         }
-        if (NAMED.has(lower)) {
-          const conv = C.convert(lower, role);
-          if (conv) { out += conv; changed = true; } else out += word;
-        } else out += word;
+        out += NAMED.has(lower) ? colour(lower) : word;
         i = j;
         continue;
       }
       out += ch;
       i++;
     }
-    return changed ? out : null;
+    return { out, changed, saw };
   }
 
   // ---------- custom properties ----------
@@ -246,13 +259,17 @@
     return undefined; // not a triple
   }
 
-  // [[name, value], …] role variants for one custom property declaration.
+  // [[name, value, changed], …] role variants for one custom property.
+  // A colour that needs no change still gets its variants: otherwise a
+  // section that redefines a variable (say, to black) would inherit the
+  // converted value of the same variable from an ancestor.
   function variantsFor(name, value, base) {
     const out = [];
     for (const role of VARIANT_ROLES) {
-      let v = transformTriple(value, role);
-      if (v === undefined) v = transformValue(value, role, base);
-      if (v != null) out.push([VAR_PREFIX[role] + name.slice(2), v]);
+      const t = transformTriple(value, role);
+      if (t !== undefined) { out.push([VAR_PREFIX[role] + name.slice(2), t ?? value, t != null]); continue; }
+      const r = rewrite(value, role, base);
+      if (r.saw) out.push([VAR_PREFIX[role] + name.slice(2), r.out, r.changed]);
     }
     return out;
   }
@@ -288,7 +305,10 @@
 
   const HINT = /color|background|border|fill|stroke|shadow|outline|column-rule|text-decoration|--/;
 
-  // Transformed declarations of a CSSStyleDeclaration as [prop, value, important].
+  // Colour declarations of a CSSStyleDeclaration as
+  // [prop, value, important, changed]. Unchanged ones are included so a
+  // stylesheet override can mirror the source order exactly: two rules of
+  // equal specificity must keep resolving the way the author wrote them.
   function transformStyle(style, base) {
     const text = style.cssText;
     const res = [];
@@ -296,36 +316,40 @@
     for (const d of splitDeclarations(text)) {
       if (d.prop.startsWith('--')) {
         if (isOwnProp(d.prop)) continue;
-        for (const [n, v] of variantsFor(d.prop, d.value, base)) res.push([n, v, d.important]);
+        for (const [n, v, changed] of variantsFor(d.prop, d.value, base)) res.push([n, v, d.important, changed]);
         continue;
       }
       const sh = SHORTHANDS[d.prop];
       if (sh) {
         if (d.value.includes('var(')) {
-          const v = transformValue(d.value, sh.role, base);
-          if (v != null) res.push([d.prop, v, d.important]);
+          const r = rewrite(d.value, sh.role, base);
+          res.push([d.prop, r.out, d.important, r.changed]);
           continue;
         }
         for (const lh of sh.longhands) {
           const lv = style.getPropertyValue(lh);
-          if (!lv || (lh === 'background-image' && !lv.includes('gradient'))) continue;
-          const v = transformValue(lv, PROP_ROLE[lh], base);
-          if (v != null) res.push([lh, v, d.important]);
+          if (!lv) continue;
+          const r = rewrite(lv, PROP_ROLE[lh], base);
+          res.push([lh, r.out, d.important, r.changed]);
         }
         continue;
       }
       const role = PROP_ROLE[d.prop];
       if (!role) continue;
-      if (d.prop === 'background-image' && !d.value.includes('gradient') && !d.value.includes('var(')) continue;
-      const v = transformValue(d.value, role, base);
-      if (v != null) res.push([d.prop, v, d.important]);
+      const r = rewrite(d.value, role, base);
+      res.push([d.prop, r.out, d.important, r.changed]);
     }
     return res;
   }
 
+  let changeCount = 0;
+
   function styleToCss(style, base) {
     let out = '';
-    for (const [p, v, imp] of transformStyle(style, base)) out += `${p}:${v}${imp ? ' !important' : ''};`;
+    for (const [p, v, imp, changed] of transformStyle(style, base)) {
+      if (changed) changeCount++;
+      out += `${p}:${v}${imp ? ' !important' : ''};`;
+    }
     return out;
   }
 
@@ -379,13 +403,10 @@
           jobs.push(fetchSheetCss(href, depth + 1).then(wrap));
         }
       } else if (type === 7) {
-        let any = false, body = '';
-        for (const kf of rule.cssRules) {
-          const extra = styleToCss(kf.style, base);
-          if (extra) any = true;
-          body += `${kf.keyText}{${kf.style.cssText}${extra}}`;
-        }
-        if (any) out += `@keyframes ${CSS.escape(rule.name)}{${body}}`;
+        const before = changeCount;
+        let body = '';
+        for (const kf of rule.cssRules) body += `${kf.keyText}{${kf.style.cssText}${styleToCss(kf.style, base)}}`;
+        if (changeCount > before) out += `@keyframes ${CSS.escape(rule.name)}{${body}}`;
       } else if (type === 5 || type === 6) {
         // @font-face, @page: nothing to recolour
       } else if (rule.cssRules) {
@@ -461,6 +482,7 @@
   D.css = {
     transformValue,
     transformStyle,
+    changeCount: () => changeCount,
     splitDeclarations,
     variantsFor,
     rulesToCss,
