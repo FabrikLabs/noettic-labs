@@ -10,7 +10,7 @@ A Chrome extension that turns light pages dark by reading the page's design inst
 
 ## Use
 
-- **Auto** (default): light sites go dark; sites that are already dark are left untouched.
+- **Auto** (default): light sites go dark; sites that are already dark are left untouched. If a site switches to its own dark theme while you are on it, Dusk steps back, and returns if the site goes light again.
 - **Always / Never**: override per site.
 - **Darkness**: Soft, Dark or Black.
 - **Alt+Shift+D** toggles the current site.

@@ -151,6 +151,30 @@ const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lu
   }));
   check('already-dark page is untouched', d.bg === 'rgb(13, 17, 23)' && d.btn === 'rgb(255, 255, 255)' && d.own === 0, JSON.stringify(d));
 
+  // a site that switches to its own dark theme after load: Dusk yields, then returns
+  const tg = await ctx.newPage();
+  await tg.goto('http://127.0.0.1:8791/toggle.html');
+  await tg.waitForTimeout(800);
+  const probe = () => tg.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor,
+    card: getComputedStyle(document.getElementById('card')).backgroundColor,
+    btn: getComputedStyle(document.getElementById('btn')).backgroundColor,
+    own: document.querySelectorAll('[data-dusk],[data-dmi],[data-dma],[data-dmf]').length,
+  }));
+  let g = await probe();
+  check('light page with a theme switch starts out darkened by Dusk', lum(g.bg) < 0.05 && g.own > 0, JSON.stringify(g));
+  check('black button on a raised card is repaired', ratio(g.btn, g.card) > 3, `${g.btn} on ${g.card}`);
+  await tg.evaluate(() => document.documentElement.classList.add('dark'));
+  await tg.waitForTimeout(3600);
+  g = await probe();
+  check('Dusk steps back when the site turns dark by itself',
+    g.bg === 'rgb(13, 17, 23)' && g.card === 'rgb(22, 27, 34)' && g.btn === 'rgb(255, 255, 255)' && g.own === 0, JSON.stringify(g));
+  await tg.evaluate(() => document.documentElement.classList.remove('dark'));
+  await tg.waitForTimeout(3600);
+  g = await probe();
+  check('Dusk returns when the site goes light again', lum(g.bg) < 0.05 && g.own > 0, JSON.stringify(g));
+  await tg.close();
+
   // popup + per-site switch
   const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker'));
   const extId = new URL(sw.url()).host;

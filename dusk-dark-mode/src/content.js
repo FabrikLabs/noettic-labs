@@ -468,6 +468,7 @@
   function afterStyleChange() {
     updateCanvasFlag();
     scheduleAudit();
+    if (initialDone) scheduleRecheck(); // the site's stylesheets changed: is it dark by itself now?
   }
 
   // ---------- the audit: compare with the original design, repair ----------
@@ -599,7 +600,10 @@
         if (backdrop && el !== document.body) {
           const own = C.composite(s.bg, backdrop);
           const outlined = s.border && s.border[3] > 0.3 && C.contrast(s.border, backdrop) >= 1.6;
-          if (!outlined && C.contrast(own, backdrop) < 1.2) blends.push({ el, s, backdrop, button: el.matches(BUTTON_SELECTOR) });
+          const button = el.matches(BUTTON_SELECTOR);
+          const now = C.contrast(own, backdrop);
+          // Buttons must clearly read as buttons, so they get a stricter bar.
+          if (!outlined && now < (button ? 1.6 : 1.2)) blends.push({ el, s, backdrop, button, now });
           else if (C.vividness(backdrop[0], backdrop[1], backdrop[2]) >= 0.4 || C.luminance(backdrop[0], backdrop[1], backdrop[2]) > 0.1) {
             // Sits on a coloured or mid-tone surface that Dusk probably left alone.
             blends.push({ el, s, backdrop, button: el.matches(BUTTON_SELECTOR), onKept: true });
@@ -664,7 +668,7 @@
         continue;
       }
       if (b.button) {
-        if (wasDistinct < 1.5) continue;
+        if (wasDistinct < 1.5 || wasDistinct < b.now * 1.4) continue;
       } else {
         const small = b.rect.width > 0 && b.rect.width <= 640 && b.rect.height <= 220;
         if (wasDistinct < 2 || !small) continue;
@@ -857,6 +861,7 @@
     const mode = desiredMode();
     C.setTheme(settings.theme);
 
+    if (mode !== 'auto') watchTheme(false);
     if (mode === 'off') {
       stop();
       removeFallback();
@@ -878,19 +883,62 @@
     if (!active) status = 'pending';
     whenReady(() => {
       if (gen !== evalGen) return;
-      let dark = false;
-      noTransition(() => {
-        setOwnDisabled(true);
-        dark = isPageDark();
-        setOwnDisabled(false);
-      });
-      if (isTop) rememberDark(dark);
-      if (dark) {
-        stop();
-        removeFallback();
-        status = 'already-dark';
-      } else begin();
+      decide();
+      watchTheme(true);
     });
+  }
+
+  // Looks at the page as its designer left it (every Dusk style switched
+  // off) and steps in or steps back accordingly.
+  function decide() {
+    if (!document.body) return;
+    let dark = false;
+    noTransition(() => {
+      setOwnDisabled(true);
+      dark = isPageDark();
+      setOwnDisabled(false);
+    });
+    if (isTop) rememberDark(dark);
+    if (dark) {
+      if (active) noTransition(stop);
+      removeFallback();
+      status = 'already-dark';
+    } else begin();
+  }
+
+  // A page can change theme after it has loaded: its own dark-mode switch,
+  // a theme that follows the system, a stylesheet swapped in by script.
+  // In Auto mode Dusk keeps watching and yields as soon as the site is dark
+  // by itself (and returns if the site goes light again).
+  let themeObserver = null;
+  let recheckTimer = 0;
+  let lastRecheckAt = 0;
+  const schemeQuery = matchMedia('(prefers-color-scheme: dark)');
+  const OWN_ROOT_ATTRS = new Set(['data-dusk-canvas', 'data-dmi', 'data-dma', 'data-dmf']);
+
+  function scheduleRecheck() {
+    if (recheckTimer || desiredMode() !== 'auto' || status === 'pending') return;
+    const wait = Math.max(200, 3000 - (performance.now() - lastRecheckAt));
+    recheckTimer = setTimeout(() => {
+      recheckTimer = 0;
+      lastRecheckAt = performance.now();
+      if (desiredMode() === 'auto' && status !== 'pending') decide();
+    }, wait);
+  }
+
+  function watchTheme(on) {
+    if (themeObserver) { themeObserver.disconnect(); themeObserver = null; }
+    schemeQuery.removeEventListener('change', scheduleRecheck);
+    clearTimeout(recheckTimer);
+    recheckTimer = 0;
+    if (!on) return;
+    themeObserver = new MutationObserver((records) => {
+      if (records.some((r) => !OWN_ROOT_ATTRS.has(r.attributeName))) scheduleRecheck();
+    });
+    // Theme switches live on <html> or <body>: a class, data-theme, a style.
+    themeObserver.observe(document.documentElement, { attributes: true });
+    if (document.body) themeObserver.observe(document.body, { attributes: true });
+    schemeQuery.addEventListener('change', scheduleRecheck);
   }
 
   let activeTheme = 'dark';
